@@ -1,0 +1,6 @@
+{
+  "name": "CleanSync",
+  "description": "청소 업체를 위한 자동 견적 계산 및 예약 관리 서비스",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
