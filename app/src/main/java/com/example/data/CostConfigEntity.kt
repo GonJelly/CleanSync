@@ -11,5 +11,6 @@ data class CostConfigEntity(
     val price: Long,
     val isPerPyung: Boolean, // true if rate per pyung, false if flat/fixed additional fee
     val isSystem: Boolean = false, // If true, it is one of the initial default items
-    val parentCategoryId: Int? = null // 1:N mapping linking an additional service to a base category
+    val parentCategoryId: Int? = null, // 1:N mapping linking an additional service to a base category
+    val mappedExtraIds: String? = null // Comma-separated list of additional service IDs mapped (N:N) to this category
 ) : Serializable

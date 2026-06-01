@@ -12,6 +12,7 @@ data class BookingEntity(
     val cleaningType: String, // 일반 청소, 이사/입주 청소, 사무실 청소
     val pyung: Int, // 평수 (예: 10평, 24평, 32평 등)
     val date: String, // YYYY-MM-DD
+    val endDate: String = "", // YYYY-MM-DD (End of period)
     val time: String, // HH:MM
     val extraWindow: Boolean = false, // 창틀/전문 창 청소
     val extraBalcony: Boolean = false, // 베란다 추가 청소

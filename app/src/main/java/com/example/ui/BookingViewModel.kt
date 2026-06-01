@@ -65,6 +65,26 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
     val calcSelectedCategoryId = MutableStateFlow<Int?>(null)
     val calcPyung = MutableStateFlow(24) // 기본값 24평
     val selectedExtraConfigIds = MutableStateFlow<Set<Int>>(emptySet())
+    val calcCleanerCosts = MutableStateFlow<List<Long>>(emptyList())
+
+    fun addCleaner(defaultCost: Long = 100000L) {
+        calcCleanerCosts.value = calcCleanerCosts.value + defaultCost
+    }
+
+    fun removeCleaner() {
+        val current = calcCleanerCosts.value
+        if (current.isNotEmpty()) {
+            calcCleanerCosts.value = current.dropLast(1)
+        }
+    }
+
+    fun updateCleanerCost(index: Int, cost: Long) {
+        val current = calcCleanerCosts.value.toMutableList()
+        if (index in current.indices) {
+            current[index] = cost
+            calcCleanerCosts.value = current
+        }
+    }
 
     // Backwards compatibility flows to prevent build errors in old components if they are resolved directly
     val generalRate = costConfigsState.map { list -> list.firstOrNull { it.name.startsWith("일반") }?.price ?: 11000L }
@@ -86,18 +106,19 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 25000L)
 
     private suspend fun seedDefaultConfigs() {
-        val clean1Id = repository.insertCostConfig(CostConfigEntity(name = "일반 청소", price = 11000L, isPerPyung = true, isSystem = true))
-        val clean2Id = repository.insertCostConfig(CostConfigEntity(name = "이사/입주 청소", price = 16000L, isPerPyung = true, isSystem = true))
-        val clean3Id = repository.insertCostConfig(CostConfigEntity(name = "사무실 청소", price = 13000L, isPerPyung = true, isSystem = true))
+        val ext1 = repository.insertCostConfig(CostConfigEntity(name = "유리창/창틀 특수 집중 클리닝", price = 40000L, isPerPyung = false, isSystem = true))
+        val ext2 = repository.insertCostConfig(CostConfigEntity(name = "베란다 타일 물청소", price = 50000L, isPerPyung = false, isSystem = true))
+        val ext3 = repository.insertCostConfig(CostConfigEntity(name = "주방 찌든 후드 & 기름때 박멸", price = 35000L, isPerPyung = false, isSystem = true))
+        val ext4 = repository.insertCostConfig(CostConfigEntity(name = "천연 살균 소독 (피톤치드 케어)", price = 30000L, isPerPyung = false, isSystem = true))
+        val ext5 = repository.insertCostConfig(CostConfigEntity(name = "대량 방치 쓰레기 수거 및 폐기 처리", price = 25000L, isPerPyung = false, isSystem = true))
 
-        val defaults = listOf(
-            CostConfigEntity(name = "유리창/창틀 특수 집중 클리닝", price = 40000L, isPerPyung = false, isSystem = true, parentCategoryId = clean2Id.toInt()),
-            CostConfigEntity(name = "베란다 타일 물청소", price = 50000L, isPerPyung = false, isSystem = true, parentCategoryId = clean1Id.toInt()),
-            CostConfigEntity(name = "주방 찌든 후드 & 기름때 박멸", price = 35000L, isPerPyung = false, isSystem = true, parentCategoryId = clean3Id.toInt()),
-            CostConfigEntity(name = "천연 살균 소독 (피톤치드 케어)", price = 30000L, isPerPyung = false, isSystem = true, parentCategoryId = clean1Id.toInt()),
-            CostConfigEntity(name = "대량 방치 쓰레기 수거 및 폐기 처리", price = 25000L, isPerPyung = false, isSystem = true, parentCategoryId = clean2Id.toInt())
-        )
-        repository.insertCostConfigs(defaults)
+        val generalExtras = "$ext2,$ext4"
+        val moveExtras = "$ext1,$ext4,$ext5"
+        val officeExtras = "$ext3,$ext4"
+
+        repository.insertCostConfig(CostConfigEntity(name = "일반 청소", price = 11000L, isPerPyung = true, isSystem = true, mappedExtraIds = generalExtras))
+        repository.insertCostConfig(CostConfigEntity(name = "이사/입주 청소", price = 16000L, isPerPyung = true, isSystem = true, mappedExtraIds = moveExtras))
+        repository.insertCostConfig(CostConfigEntity(name = "사무실 청소", price = 13000L, isPerPyung = true, isSystem = true, mappedExtraIds = officeExtras))
     }
 
     // Prepopulate DB on first view/creation
@@ -116,8 +137,9 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
         costConfigsState,
         calcSelectedCategoryId,
         calcPyung,
-        selectedExtraConfigIds
-    ) { configs, selectedCategoryId, py, selectedExtraIds ->
+        selectedExtraConfigIds,
+        calcCleanerCosts
+    ) { configs, selectedCategoryId, py, selectedExtraIds, cleanerCosts ->
         val categories = configs.filter { it.isPerPyung }
         val activeCategory = configs.firstOrNull { it.id == selectedCategoryId && it.isPerPyung }
             ?: categories.firstOrNull()
@@ -126,12 +148,17 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
         val ratePerPyung = activeCategory.price
         val basePrice = ratePerPyung * py
 
+        val activeExtraIds = activeCategory.mappedExtraIds?.split(",")?.mapNotNull { it.trim().toIntOrNull() } ?: emptyList()
         val selectedExtras = configs.filter {
-            it.id in selectedExtraIds && !it.isPerPyung && (it.parentCategoryId == null || it.parentCategoryId == activeCategory.id)
+            it.id in selectedExtraIds && !it.isPerPyung && it.id in activeExtraIds
         }
         val extraPrice = selectedExtras.sumOf { it.price }
 
-        val sum = basePrice + extraPrice
+        val cleanerCount = cleanerCosts.size
+        val cleanerLaborPrice = cleanerCosts.sum()
+        val cleanerLaborRate = if (cleanerCount > 0) cleanerLaborPrice / cleanerCount else 0L
+
+        val sum = basePrice + extraPrice + cleanerLaborPrice
         val vat = (sum * 0.1).toLong() // 10% VAT
         val total = sum + vat
 
@@ -139,12 +166,16 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
             baseRate = ratePerPyung,
             basePrice = basePrice,
             extraPrice = extraPrice,
+            cleanerCount = cleanerCount,
+            cleanerLaborRate = cleanerLaborRate,
+            cleanerLaborPrice = cleanerLaborPrice,
             subtotal = sum,
             vat = vat,
             total = total,
             pyung = py,
             cleaningType = activeCategory.name,
-            selectedExtrasNames = selectedExtras.joinToString(", ") { it.name }
+            selectedExtrasNames = selectedExtras.joinToString(", ") { it.name },
+            individualCleanerCosts = cleanerCosts
         )
     }.stateIn(
         scope = viewModelScope,
@@ -188,7 +219,7 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
     }
 
     // Dynamic cost operations
-    fun addCostConfig(name: String, price: Long, isPerPyung: Boolean, parentCategoryId: Int? = null) {
+    fun addCostConfig(name: String, price: Long, isPerPyung: Boolean, parentCategoryId: Int? = null, mappedExtraIds: String? = null) {
         viewModelScope.launch {
             repository.insertCostConfig(
                 CostConfigEntity(
@@ -196,7 +227,8 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
                     price = price,
                     isPerPyung = isPerPyung,
                     isSystem = false,
-                    parentCategoryId = parentCategoryId
+                    parentCategoryId = parentCategoryId,
+                    mappedExtraIds = mappedExtraIds
                 )
             )
         }
@@ -239,16 +271,20 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
         phone: String,
         notes: String,
         date: String,
+        endDate: String,
         time: String,
         priceBreakdown: PriceBreakdown,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
-            // Enrich notes with dynamic optional services selected
-            val enrichedNotes = if (priceBreakdown.selectedExtrasNames.isNotEmpty()) {
-                "[[선택 추가 서비스: ${priceBreakdown.selectedExtrasNames}]]\n$notes"
-            } else {
-                notes
+            // Enrich notes with dynamic optional services selected and cleaner config
+            var enrichedNotes = notes
+            if (priceBreakdown.selectedExtrasNames.isNotEmpty()) {
+                enrichedNotes = "[[선택 추가 서비스: ${priceBreakdown.selectedExtrasNames}]]\n$enrichedNotes"
+            }
+            if (priceBreakdown.cleanerCount > 0) {
+                val details = priceBreakdown.individualCleanerCosts.mapIndexed { idx, cost -> "헬퍼 ${idx + 1}:${cost}원" }.joinToString(", ")
+                enrichedNotes = "[[청소 인원: ${priceBreakdown.cleanerCount}명, 인건비: ${priceBreakdown.cleanerLaborPrice}원 ($details)]]\n$enrichedNotes"
             }
 
             val booking = BookingEntity(
@@ -257,6 +293,7 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
                 cleaningType = priceBreakdown.cleaningType,
                 pyung = priceBreakdown.pyung,
                 date = date,
+                endDate = endDate,
                 time = time,
                 // Default flags for backwards compatibility or display
                 extraWindow = priceBreakdown.selectedExtrasNames.contains("유리창"),
@@ -300,6 +337,7 @@ class BookingViewModel(val repository: BookingRepository) : ViewModel() {
         calcSelectedCategoryId.value = null
         calcPyung.value = 24
         selectedExtraConfigIds.value = emptySet()
+        calcCleanerCosts.value = emptyList()
     }
 }
 
@@ -308,12 +346,16 @@ data class PriceBreakdown(
     val baseRate: Long = 11000L,
     val basePrice: Long = 0L,
     val extraPrice: Long = 0L,
+    val cleanerCount: Int = 0,
+    val cleanerLaborRate: Long = 0L,
+    val cleanerLaborPrice: Long = 0L,
     val subtotal: Long = 0L,
     val vat: Long = 0L,
     val total: Long = 0L,
     val pyung: Int = 24,
     val cleaningType: String = "일반 청소",
-    val selectedExtrasNames: String = ""
+    val selectedExtrasNames: String = "",
+    val individualCleanerCosts: List<Long> = emptyList()
 )
 
 data class BookingStats(
